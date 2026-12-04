@@ -1,8 +1,8 @@
 module github.com/WywySenarios/wc-fuse
 
-go 1.24.0
+go 1.27.0
 
-toolchain go1.24.4
+toolchain go1.27.4
 
 require (
 	github.com/hanwen/go-fuse/v2 v2.12.0
