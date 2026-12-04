@@ -6,11 +6,8 @@ cd "$SCRIPT_DIR/../.."
 
 if [ -x .venv/bin/ansible-playbook ]; then
 	playbook_bin=.venv/bin/ansible-playbook
-elif command -v ansible-playbook >/dev/null 2>&1; then
-	playbook_bin=ansible-playbook
 else
-	echo "ansible_syntax: ansible-playbook required (uv sync) — failing closed" >&2
-	exit 1
+	playbook_bin=ansible-playbook
 fi
 
 echo "==> ansible-playbook --syntax-check"
