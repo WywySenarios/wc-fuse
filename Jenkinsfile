@@ -49,7 +49,7 @@ pipeline {
                   -v "$PWD":/src -w /src \
                   -e WC_FUSE_MOUNT_TEST=1 \
                   golang:1.27-alpine \
-                  sh -c 'apk add --no-cache fuse3 bash git && go test -race ./fusefs/'
+                  sh -c 'apk add --no-cache fuse3 bash git gcc musl-dev && CGO_ENABLED=1 go test -race ./fusefs/'
               '''
             }
           }
