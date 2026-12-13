@@ -4,7 +4,7 @@ After=default.target
 
 [Service]
 Type=simple
-ExecStart={{ wc_fuse_bin }} --socket {{ wc_fuse_socket }} --workspace {{ wc_fuse_workspace }} --config {{ wc_fuse_config_dir }} --allowed-uid {{ wc_fuse_allowed_uid }} --reload-interval {{ wc_fuse_reload_interval }}
+ExecStart={{ wc_fuse_bin }} --socket {{ wc_fuse_socket }} --workspace {{ wc_fuse_workspace }} --config {{ wc_fuse_config_dir }} --allowed-uid {{ wc_fuse_allowed_uid }} --reload-interval {{ wc_fuse_reload_interval }}{% if wc_fuse_otel_endpoint %} --otel-endpoint {{ wc_fuse_otel_endpoint }} --log-dir {{ wc_fuse_log_dir }}{% endif %}
 Restart=on-failure
 
 [Install]

@@ -9,3 +9,9 @@ wc_fuse_config_dir: /etc/wc/config.d
 
 wc_fuse_allowed_uid: 10001
 wc_fuse_reload_interval: 2s
+
+# Structured logs and spans (optional). Set wc_fuse_otel_endpoint to an
+# OTLP/HTTP collector reachable from the host, e.g.
+# http://127.0.0.1:4318. Empty keeps the daemon on stderr only.
+wc_fuse_otel_endpoint: "http://127.0.0.1:4318"
+wc_fuse_log_dir: "{{ wc_fuse_home }}/.local/state/wc/logs"
