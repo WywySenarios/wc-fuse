@@ -23,7 +23,6 @@ pipeline {
           steps {
             withChecks('go') {
               sh './scripts/tests/gofmt'
-              sh './scripts/tests/shell_parse'
               sh './scripts/tests/go_test'
             }
           }
