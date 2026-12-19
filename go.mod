@@ -5,7 +5,7 @@ go 1.27.0
 toolchain go1.27.4
 
 require (
-	github.com/WywySenarios/wc-log v0.0.0-20261204042158-90f81ad306bb
+	github.com/WywySenarios/wc-log v0.0.0-20261213223252-58c7a39b51c7
 	github.com/hanwen/go-fuse/v2 v2.12.0
 	go.opentelemetry.io/otel v1.40.0
 	go.opentelemetry.io/otel/trace v1.40.0

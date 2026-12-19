@@ -1,5 +1,5 @@
-github.com/WywySenarios/wc-log v0.0.0-20261204042158-90f81ad306bb h1:wapHyKPoaxU5DbiggxzHRoPGQ0RW3eejflNuN+eYT64=
-github.com/WywySenarios/wc-log v0.0.0-20261204042158-90f81ad306bb/go.mod h1:eZHYXH/YEmBcGA3iXwSKMYAeHEXhhGsyDTaUYl9N/XM=
+github.com/WywySenarios/wc-log v0.0.0-20261213223252-58c7a39b51c7 h1:NPEpYbtj7ROSpjRWIJpww4QAcF9cI8iS68LScaKFDgM=
+github.com/WywySenarios/wc-log v0.0.0-20261213223252-58c7a39b51c7/go.mod h1:eZHYXH/YEmBcGA3iXwSKMYAeHEXhhGsyDTaUYl9N/XM=
 github.com/cenkalti/backoff/v5 v5.0.3 h1:ZN+IMa753KfX5hd8vVaMixjnqRZ3y8CuJKRKj1xcsSM=
 github.com/cenkalti/backoff/v5 v5.0.3/go.mod h1:rkhZdG3JZukswDf7f0cwqPNk4K0sa+F97BxZthm/crw=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
