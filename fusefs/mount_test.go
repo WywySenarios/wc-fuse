@@ -31,14 +31,23 @@ func TestRealMount(t *testing.T) {
 
 	mnt := t.TempDir()
 	cfgDir := t.TempDir()
-	writeFile(t, filepath.Join(cfgDir, "fs.yaml"), "target_home: /home/wc/workspace\npermissions:\n  - path: ro\n    read: true\n    write: false\n  - path: \"\"\n    read: true\n    write: true\n    execute: true\n")
+	writeFile(t, filepath.Join(cfgDir, "fs.yaml"), "target_home: /home/wc/workspace\n")
+	writeFile(t, filepath.Join(cfgDir, "targets.yaml"), "targets:\n  t: base\n")
+	if err := os.MkdirAll(filepath.Join(cfgDir, "presets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(cfgDir, "presets", "base.yaml"), "permissions:\n  - path: ro\n    read: true\n    write: false\n  - path: \"\"\n    read: true\n    write: true\n    execute: true\n")
 	writeFile(t, filepath.Join(cfgDir, "project-roots.yaml"), "project_roots:\n  - "+backing+"\n")
-	pol, err := policy.Load(cfgDir)
+	cfg, err := policy.Load(cfgDir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, store, ok := policy.NewRegistry(cfg).Resolve("t")
+	if !ok {
+		t.Fatal("target t did not resolve to a preset")
+	}
 
-	srv, err := Mount(backing, mnt, policy.NewStore(pol), WithAllowOther(false))
+	srv, err := Mount(backing, mnt, store, WithAllowOther(false))
 	if err != nil {
 		t.Skipf("cannot mount fuse here: %v", err)
 	}

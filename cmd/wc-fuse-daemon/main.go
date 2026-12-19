@@ -1,8 +1,7 @@
 // Command wc-fuse-daemon is the host-side wc-fuse daemon.
 //
-// It reads the host policy (fs.yaml + project-roots.yaml) from the
-// config clone under /etc/wc/config.d, listens on the control socket,
-// and serves per-project workspace mounts for the pod.
+// It reads the host policy from the config clone under /etc/wc/config.d.
+// It is operated through a control socket.
 package main
 
 import (
@@ -39,7 +38,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "wc-fuse-daemon:", err)
 		os.Exit(1)
 	}
-	store := policy.NewStore(pol)
+	registry := policy.NewRegistry(pol)
 
 	// Telemetry is optional and must never keep the daemon down. A bad
 	// endpoint disables it; the daemon still serves mounts.
@@ -66,7 +65,7 @@ func main() {
 	srv, err := daemon.NewServer(daemon.Config{
 		SocketPath: *socket,
 		AllowedUID: uint32(*allowedUID),
-		Policy:     store,
+		Policy:     registry,
 		Mounts:     mounts,
 		Logger:     log.New(os.Stderr, "wc-fuse-daemon: ", log.LstdFlags),
 		Log:        logger,
@@ -79,19 +78,20 @@ func main() {
 	if *reloadEvery > 0 {
 		stop := make(chan struct{})
 		defer close(stop)
-		go watchPolicy(*configDir, store, *reloadEvery, stop, logger)
+		go watchPolicy(*configDir, registry, *reloadEvery, stop, logger)
 	}
 
 	go handleSignals(srv, logger)
 
-	log.Printf("listening on %s (workspace %s, allowed uid %d, %d project root(s))",
-		srv.Addr(), *workspace, *allowedUID, len(pol.ProjectRoots()))
+	log.Printf("listening on %s (workspace %s, allowed uid %d, %d project root(s), %d preset(s))",
+		srv.Addr(), *workspace, *allowedUID, len(pol.ProjectRoots()), len(pol.PresetNames()))
 	if logger != nil {
 		logger.Info("fuse.start",
 			attribute.String("socket", srv.Addr()),
 			attribute.String("workspace", *workspace),
 			attribute.Int("allowed_uid", int(*allowedUID)),
 			attribute.Int("project_roots", len(pol.ProjectRoots())),
+			attribute.Int("presets", len(pol.PresetNames())),
 		)
 	}
 	if err := srv.Serve(); err != nil {
@@ -108,7 +108,7 @@ type fuseMounter struct {
 func (f fuseMounter) Mount(target, mountpoint string, store *policy.Store) (daemon.MountServer, error) {
 	srv, err := fusefs.Mount(target, mountpoint, store,
 		fusefs.WithLogger(f.log),
-		fusefs.WithProjectHash(daemon.ProjectHash(target)),
+		fusefs.WithMountHash(filepath.Base(mountpoint)),
 	)
 	if err != nil {
 		return nil, err
@@ -116,10 +116,8 @@ func (f fuseMounter) Mount(target, mountpoint string, store *policy.Store) (daem
 	return srv, nil
 }
 
-// watchPolicy reloads the policy when fs.yaml or project-roots.yaml
-// changes, so a host-side config change takes effect without a restart
-// and without touching the pod.
-func watchPolicy(dir string, store *policy.Store, every time.Duration, stop <-chan struct{}, logger *wclog.Logger) {
+// watchPolicy reloads the policy when a configuration file changes.
+func watchPolicy(dir string, registry *policy.Registry, every time.Duration, stop <-chan struct{}, logger *wclog.Logger) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 
@@ -147,7 +145,7 @@ func watchPolicy(dir string, store *policy.Store, every time.Duration, stop <-ch
 				}
 				continue
 			}
-			store.Replace(pol)
+			registry.Replace(pol)
 			last = mt
 			log.Printf("policy reloaded from %s", dir)
 			if logger != nil {
@@ -155,6 +153,7 @@ func watchPolicy(dir string, store *policy.Store, every time.Duration, stop <-ch
 					attribute.String("config_dir", dir),
 					attribute.Bool("ok", true),
 					attribute.Int("project_roots", len(pol.ProjectRoots())),
+					attribute.Int("presets", len(pol.PresetNames())),
 					attribute.Int64("duration_ms", time.Since(started).Milliseconds()),
 				)
 			}
@@ -164,13 +163,27 @@ func watchPolicy(dir string, store *policy.Store, every time.Duration, stop <-ch
 
 func latestModTime(dir string) time.Time {
 	var latest time.Time
-	for _, name := range []string{"fs.yaml", "project-roots.yaml"} {
+	for _, name := range []string{"fs.yaml", "targets.yaml", "project-roots.yaml", "presets"} {
 		info, err := os.Stat(dir + "/" + name)
 		if err != nil {
 			continue
 		}
 		if info.ModTime().After(latest) {
 			latest = info.ModTime()
+		}
+	}
+	if entries, err := os.ReadDir(dir + "/presets"); err == nil {
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			info, err := entry.Info()
+			if err != nil {
+				continue
+			}
+			if info.ModTime().After(latest) {
+				latest = info.ModTime()
+			}
 		}
 	}
 	return latest

@@ -28,8 +28,8 @@ type Config struct {
 	// AllowedUID is the only peer uid accepted (the pod uid). Other
 	// host-local users are rejected before any request is parsed.
 	AllowedUID uint32
-	// Policy is the reloadable host policy.
-	Policy *policy.Store
+	// Policy is the reloadable host policy registry.
+	Policy *policy.Registry
 	// Mounts owns the per-project workspace mounts.
 	Mounts *MountManager
 	// Logger receives diagnostic messages. Optional.
@@ -56,7 +56,7 @@ func NewServer(cfg Config) (*Server, error) {
 		return nil, errors.New("daemon: socket path is required")
 	}
 	if cfg.Policy == nil {
-		return nil, errors.New("daemon: policy store is required")
+		return nil, errors.New("daemon: policy registry is required")
 	}
 	if cfg.Mounts == nil {
 		return nil, errors.New("daemon: mount manager is required")
@@ -186,10 +186,10 @@ func (s *Server) dispatch(req *protocol.Request) protocol.Response {
 		attribute.String("session_id", req.SessionID),
 	}
 	if req.ProjectRoot != "" {
-		attrs = append(attrs,
-			attribute.String("project_root", req.ProjectRoot),
-			attribute.String("project_hash", ProjectHash(req.ProjectRoot)),
-		)
+		attrs = append(attrs, attribute.String("project_root", req.ProjectRoot))
+	}
+	if req.Target != "" {
+		attrs = append(attrs, attribute.String("target", req.Target))
 	}
 	ctx, span := s.tracer().Start(context.Background(), "fuse.request", trace.WithAttributes(attrs...))
 	defer span.End()
@@ -216,7 +216,10 @@ func (s *Server) dispatchOp(ctx context.Context, req *protocol.Request, started 
 		if req.SessionID == "" {
 			return errResp(protocol.CodeBadRequest, "session_id is required")
 		}
-		if !s.cfg.Policy.Current().AllowsProjectRoot(req.ProjectRoot) {
+		if req.Target == "" {
+			return errResp(protocol.CodeBadRequest, "target is required")
+		}
+		if !s.cfg.Policy.AllowsProjectRoot(req.ProjectRoot) {
 			s.logWarn(ctx, "fuse.denied",
 				attribute.String("reason", "project-root"),
 				attribute.String("session_id", req.SessionID),
@@ -224,21 +227,38 @@ func (s *Server) dispatchOp(ctx context.Context, req *protocol.Request, started 
 			)
 			return errResp(protocol.CodeDenied, "project_root is outside the configured project-roots")
 		}
-		mp, err := s.cfg.Mounts.Mount(req.SessionID, req.ProjectRoot, s.cfg.Policy)
+		preset, store, ok := s.cfg.Policy.Resolve(req.Target)
+		if !ok {
+			s.logWarn(ctx, "fuse.denied",
+				attribute.String("reason", "target"),
+				attribute.String("session_id", req.SessionID),
+				attribute.String("project_root", req.ProjectRoot),
+				attribute.String("target", req.Target),
+			)
+			return errResp(protocol.CodeDenied, "target is not mapped to a configured preset")
+		}
+		mp, err := s.cfg.Mounts.Mount(req.SessionID, req.ProjectRoot, preset, store)
 		if err != nil {
 			s.logError(ctx, "fuse.error",
 				attribute.String("op", req.Op),
 				attribute.String("session_id", req.SessionID),
 				attribute.String("project_root", req.ProjectRoot),
+				attribute.String("preset", preset),
 				attribute.String("error", err.Error()),
 			)
 			return errResp(protocol.CodeInternal, err.Error())
 		}
 		open := s.cfg.Mounts.OpenMounts()
+		hash := MountHash(req.ProjectRoot, preset)
+		trace.SpanFromContext(ctx).SetAttributes(
+			attribute.String("preset", preset),
+			attribute.String("mount_hash", hash),
+		)
 		s.logInfo(ctx, "fuse.mount",
 			attribute.String("session_id", req.SessionID),
 			attribute.String("project_root", req.ProjectRoot),
-			attribute.String("project_hash", ProjectHash(req.ProjectRoot)),
+			attribute.String("preset", preset),
+			attribute.String("mount_hash", hash),
 			attribute.String("mount_point", mp),
 			attribute.Int("open_mounts", open),
 			attribute.Int64("duration_ms", elapsed()),
@@ -262,7 +282,6 @@ func (s *Server) dispatchOp(ctx context.Context, req *protocol.Request, started 
 		s.logInfo(ctx, "fuse.unmount",
 			attribute.String("session_id", req.SessionID),
 			attribute.String("project_root", req.ProjectRoot),
-			attribute.String("project_hash", ProjectHash(req.ProjectRoot)),
 			attribute.Bool("forced", req.SessionID == ""),
 			attribute.Int("open_mounts", open),
 			attribute.Int64("duration_ms", elapsed()),

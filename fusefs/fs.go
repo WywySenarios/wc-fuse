@@ -27,12 +27,12 @@ import (
 const umask = 0o022
 
 // options is the resolved Mount configuration. Option mutates this rather than
-// fuse.MountOptions directly so non-FUSE knobs (logger, project hash) travel
+// fuse.MountOptions directly so non-FUSE knobs (logger, mount hash) travel
 // through the same variadic call.
 type options struct {
-	mount       fuse.MountOptions
-	log         *wclog.Logger
-	projectHash string
+	mount     fuse.MountOptions
+	log       *wclog.Logger
+	mountHash string
 }
 
 // Option adjusts the mount options.
@@ -53,9 +53,9 @@ func WithLogger(l *wclog.Logger) Option {
 	return func(o *options) { o.log = l }
 }
 
-// WithProjectHash tags denial logs with the project's stable mount hash.
-func WithProjectHash(hash string) Option {
-	return func(o *options) { o.projectHash = hash }
+// WithMountHash tags denial logs with the mount's stable hash.
+func WithMountHash(hash string) Option {
+	return func(o *options) { o.mountHash = hash }
 }
 
 // Mount starts a policy-enforcing passthrough filesystem backing on
@@ -84,7 +84,7 @@ func Mount(target, mountpoint string, store *policy.Store, opts ...Option) (*fus
 		LoopbackNode: lb,
 		store:        store,
 		log:          o.log,
-		projectHash:  o.projectHash,
+		mountHash:    o.mountHash,
 	}, &fs.Options{MountOptions: o.mount})
 }
 
@@ -93,9 +93,9 @@ func Mount(target, mountpoint string, store *policy.Store, opts ...Option) (*fus
 // the embedded loopback node.
 type policyNode struct {
 	*fs.LoopbackNode
-	store       *policy.Store
-	log         *wclog.Logger
-	projectHash string
+	store     *policy.Store
+	log       *wclog.Logger
+	mountHash string
 }
 
 var _ fs.NodeWrapChilder = (*policyNode)(nil)
@@ -107,7 +107,7 @@ func (n *policyNode) WrapChild(_ context.Context, ops fs.InodeEmbedder) fs.Inode
 	if !ok {
 		return ops
 	}
-	return &policyNode{LoopbackNode: lb, store: n.store, log: n.log, projectHash: n.projectHash}
+	return &policyNode{LoopbackNode: lb, store: n.store, log: n.log, mountHash: n.mountHash}
 }
 
 // rel is this node's path relative to the workspace root.
@@ -135,8 +135,8 @@ func (n *policyNode) denied(ctx context.Context, op, rel string, m policy.Mode) 
 		attribute.String("mode", m.String()),
 		attribute.String("errno", "EACCES"),
 	}
-	if n.projectHash != "" {
-		attrs = append(attrs, attribute.String("project_hash", n.projectHash))
+	if n.mountHash != "" {
+		attrs = append(attrs, attribute.String("mount_hash", n.mountHash))
 	}
 	n.log.WarnContext(ctx, "fuse.policy.eacces", attrs...)
 }

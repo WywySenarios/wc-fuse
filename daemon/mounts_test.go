@@ -78,11 +78,11 @@ func TestMountManagerLifecycle(t *testing.T) {
 	mg := NewMountManager(m, workspace)
 	root := "/srv/wc/projects/proj"
 
-	mp, err := mg.Mount("s1", root, nil)
+	mp, err := mg.Mount("s1", root, "base", nil)
 	if err != nil {
 		t.Fatalf("Mount: %v", err)
 	}
-	if want := filepath.Join(workspace, ProjectHash(root)); mp != want {
+	if want := filepath.Join(workspace, MountHash(root, "base")); mp != want {
 		t.Errorf("mount point = %q, want %q", mp, want)
 	}
 	if mg.OpenMounts() != 1 {
@@ -91,7 +91,7 @@ func TestMountManagerLifecycle(t *testing.T) {
 
 	// Idempotent: a second mount returns the same point and does not
 	// mount again.
-	mp2, err := mg.Mount("s1", root, nil)
+	mp2, err := mg.Mount("s1", root, "base", nil)
 	if err != nil {
 		t.Fatalf("second Mount: %v", err)
 	}
@@ -133,7 +133,7 @@ func TestLifecycleDoesNotBlockAcrossProjects(t *testing.T) {
 
 	aResult := make(chan error, 1)
 	go func() {
-		_, err := mg.Mount("s1", rootA, nil)
+		_, err := mg.Mount("s1", rootA, "base", nil)
 		aResult <- err
 	}()
 
@@ -162,7 +162,7 @@ func TestLifecycleDoesNotBlockAcrossProjects(t *testing.T) {
 	var bMountPoint string
 	bMounted := make(chan error, 1)
 	go func() {
-		mp, err := mg.Mount("s1", rootB, nil)
+		mp, err := mg.Mount("s1", rootB, "base", nil)
 		bMountPoint = mp
 		bMounted <- err
 	}()
@@ -213,17 +213,17 @@ func TestLifecycleDoesNotBlockAcrossProjects(t *testing.T) {
 	if got := mg.OpenMounts(); got != 1 {
 		t.Errorf("open mounts = %d, want 1", got)
 	}
-	if !f.has(mg.Mountpoint(rootA)) {
+	if !f.has(mg.Mountpoint(rootA, "base")) {
 		t.Errorf("root A is not mounted after its mount completed")
 	}
-	if f.has(mg.Mountpoint(rootB)) {
+	if f.has(mg.Mountpoint(rootB, "base")) {
 		t.Errorf("root B is still mounted after Unmount")
 	}
 }
 
 func TestMountCreatesMountpoint(t *testing.T) {
 	mg := NewMountManager(newFakeMounter(), t.TempDir())
-	mp, err := mg.Mount("s1", "/srv/wc/projects/proj", nil)
+	mp, err := mg.Mount("s1", "/srv/wc/projects/proj", "base", nil)
 	if err != nil {
 		t.Fatalf("Mount: %v", err)
 	}
@@ -236,17 +236,73 @@ func TestMountCreatesMountpoint(t *testing.T) {
 	}
 }
 
-func TestProjectHashStableAndDistinct(t *testing.T) {
-	a := ProjectHash("/srv/wc/projects/a")
-	b := ProjectHash("/srv/wc/projects/a/")
-	c := ProjectHash("/srv/wc/projects/b")
+func TestMountHashStableAndDistinct(t *testing.T) {
+	a := MountHash("/srv/wc/projects/a", "base")
+	b := MountHash("/srv/wc/projects/a/", "base")
+	c := MountHash("/srv/wc/projects/a", "ro")
+	d := MountHash("/srv/wc/projects/b", "base")
 	if a != b {
 		t.Errorf("hash should ignore a trailing slash: %q != %q", a, b)
 	}
 	if a == c {
-		t.Errorf("distinct roots must hash differently: %q == %q", a, c)
+		t.Errorf("distinct presets must hash differently: %q == %q", a, c)
+	}
+	if a == d {
+		t.Errorf("distinct roots must hash differently: %q == %q", a, d)
 	}
 	if len(a) != 16 {
 		t.Errorf("hash length = %d, want 16", len(a))
+	}
+}
+
+func TestMountManagerSeparatesPresetsForOneRoot(t *testing.T) {
+	const root = "/srv/wc/projects/proj"
+	m := newFakeMounter()
+	mg := NewMountManager(m, t.TempDir())
+
+	baseMP, err := mg.Mount("s1", root, "base", nil)
+	if err != nil {
+		t.Fatalf("Mount(s1, base): %v", err)
+	}
+	roMP, err := mg.Mount("s1", root, "ro", nil)
+	if err != nil {
+		t.Fatalf("Mount(s1, ro): %v", err)
+	}
+	if baseMP == roMP {
+		t.Fatalf("different presets on one root share mount point %q", baseMP)
+	}
+	if got := mg.OpenMounts(); got != 2 {
+		t.Errorf("open mounts = %d, want 2", got)
+	}
+
+	// Another session using the same preset shares the existing mount.
+	sharedMP, err := mg.Mount("s2", root, "base", nil)
+	if err != nil {
+		t.Fatalf("Mount(s2, base): %v", err)
+	}
+	if sharedMP != baseMP {
+		t.Errorf("same preset mount point = %q, want %q", sharedMP, baseMP)
+	}
+	if m.count() != 2 {
+		t.Errorf("backing mounts = %d, want 2", m.count())
+	}
+
+	// Unmounting s2 only drops its hold on the shared base mount.
+	if err := mg.Unmount("s2", root); err != nil {
+		t.Fatalf("Unmount(s2): %v", err)
+	}
+	if mg.OpenMounts() != 2 {
+		t.Errorf("open mounts after s2 unmount = %d, want 2", mg.OpenMounts())
+	}
+
+	// Unmounting s1 releases every preset mount held by s1 on the root.
+	if err := mg.Unmount("s1", root); err != nil {
+		t.Fatalf("Unmount(s1): %v", err)
+	}
+	if got := mg.OpenMounts(); got != 0 {
+		t.Errorf("open mounts after s1 unmount = %d, want 0", got)
+	}
+	if m.count() != 0 {
+		t.Errorf("backing mounts after s1 unmount = %d, want 0", m.count())
 	}
 }

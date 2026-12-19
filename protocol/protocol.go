@@ -25,6 +25,8 @@ type Request struct {
 	Op          string `json:"op"`
 	SessionID   string `json:"session_id,omitempty"`
 	ProjectRoot string `json:"project_root,omitempty"`
+	// The target ruleset.
+	Target string `json:"target,omitempty"`
 }
 
 // Response is one control-socket response.

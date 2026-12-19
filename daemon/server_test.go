@@ -20,22 +20,29 @@ func writeFile(t *testing.T, path, body string) {
 	}
 }
 
-func policyStore(t *testing.T, roots ...string) *policy.Store {
+func policyRegistry(t *testing.T, roots ...string) *policy.Registry {
 	t.Helper()
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "fs.yaml"),
-		"target_home: /home/wc/workspace\npermissions:\n  - path: \"\"\n    read: true\n    write: true\n    execute: true\n")
+	writeFile(t, filepath.Join(dir, "fs.yaml"), "target_home: /home/wc/workspace\n")
+	writeFile(t, filepath.Join(dir, "targets.yaml"), "targets:\n  t: base\n  ro: ro\n")
+	if err := os.MkdirAll(filepath.Join(dir, "presets"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "presets", "base.yaml"),
+		"permissions:\n  - path: \"\"\n    read: true\n    write: true\n    execute: true\n")
+	writeFile(t, filepath.Join(dir, "presets", "ro.yaml"),
+		"permissions:\n  - path: \"\"\n    read: true\n    execute: true\n")
 	var b strings.Builder
 	b.WriteString("project_roots:\n")
 	for _, r := range roots {
 		fmt.Fprintf(&b, "  - %s\n", r)
 	}
 	writeFile(t, filepath.Join(dir, "project-roots.yaml"), b.String())
-	p, err := policy.Load(dir)
+	cfg, err := policy.Load(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return policy.NewStore(p)
+	return policy.NewRegistry(cfg)
 }
 
 func newTestServer(t *testing.T, allowedUID uint32, roots ...string) (*fakeMounter, string) {
@@ -46,7 +53,7 @@ func newTestServer(t *testing.T, allowedUID uint32, roots ...string) (*fakeMount
 	srv, err := NewServer(Config{
 		SocketPath: socket,
 		AllowedUID: allowedUID,
-		Policy:     policyStore(t, roots...),
+		Policy:     policyRegistry(t, roots...),
 		Mounts:     mounts,
 	})
 	if err != nil {
@@ -78,7 +85,7 @@ func TestServerMountUnmountStatus(t *testing.T) {
 	_, socket := newTestServer(t, uint32(os.Getuid()), "/srv/wc/projects")
 	root := "/srv/wc/projects/proj"
 
-	resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s1", ProjectRoot: root})
+	resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s1", ProjectRoot: root, Target: "t"})
 	if !resp.OK {
 		t.Fatalf("mount failed: %s %s", resp.Code, resp.Error)
 	}
@@ -105,7 +112,7 @@ func TestServerSessionRefcount(t *testing.T) {
 	t.Run("shared holders", func(t *testing.T) {
 		fake, socket := newTestServer(t, uint32(os.Getuid()), "/srv/wc/projects")
 
-		resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s1", ProjectRoot: root})
+		resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s1", ProjectRoot: root, Target: "t"})
 		if !resp.OK {
 			t.Fatalf("mount s1 failed: %s %s", resp.Code, resp.Error)
 		}
@@ -116,7 +123,7 @@ func TestServerSessionRefcount(t *testing.T) {
 			t.Errorf("backing mounts after s1 mount = %d, want 1", got)
 		}
 
-		resp = roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s2", ProjectRoot: root})
+		resp = roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s2", ProjectRoot: root, Target: "t"})
 		if !resp.OK {
 			t.Fatalf("mount s2 failed: %s %s", resp.Code, resp.Error)
 		}
@@ -158,7 +165,7 @@ func TestServerSessionRefcount(t *testing.T) {
 		fake, socket := newTestServer(t, uint32(os.Getuid()), "/srv/wc/projects")
 
 		for _, session := range []string{"s1", "s2"} {
-			resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: session, ProjectRoot: root})
+			resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: session, ProjectRoot: root, Target: "t"})
 			if !resp.OK {
 				t.Fatalf("mount %s failed: %s %s", session, resp.Code, resp.Error)
 			}
@@ -180,12 +187,63 @@ func TestServerSessionRefcount(t *testing.T) {
 	})
 }
 
+func TestServerSeparatesPresetsForOneRoot(t *testing.T) {
+	const root = "/srv/wc/projects/proj"
+	fake, socket := newTestServer(t, uint32(os.Getuid()), "/srv/wc/projects")
+
+	first := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s1", ProjectRoot: root, Target: "t"})
+	if !first.OK {
+		t.Fatalf("mount target t failed: %s %s", first.Code, first.Error)
+	}
+	second := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s2", ProjectRoot: root, Target: "ro"})
+	if !second.OK {
+		t.Fatalf("mount target ro failed: %s %s", second.Code, second.Error)
+	}
+	if first.MountPoint == second.MountPoint {
+		t.Errorf("different presets on one root returned the same mount point %q", first.MountPoint)
+	}
+	if first.OpenMounts != 1 || second.OpenMounts != 2 {
+		t.Errorf("open mounts = %d, %d; want 1, 2", first.OpenMounts, second.OpenMounts)
+	}
+	if got := fake.count(); got != 2 {
+		t.Errorf("backing mounts = %d, want 2", got)
+	}
+
+	resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpUnmount, SessionID: "s1", ProjectRoot: root})
+	if !resp.OK {
+		t.Fatalf("unmount s1 failed: %s %s", resp.Code, resp.Error)
+	}
+	if resp.OpenMounts != 1 || fake.count() != 1 {
+		t.Errorf("after s1 unmount: open = %d, backing = %d; want 1, 1", resp.OpenMounts, fake.count())
+	}
+
+	resp = roundTrip(t, socket, protocol.Request{Op: protocol.OpUnmount, SessionID: "s2", ProjectRoot: root})
+	if !resp.OK {
+		t.Fatalf("unmount s2 failed: %s %s", resp.Code, resp.Error)
+	}
+	if resp.OpenMounts != 0 || fake.count() != 0 {
+		t.Errorf("after s2 unmount: open = %d, backing = %d; want 0, 0", resp.OpenMounts, fake.count())
+	}
+}
+
 func TestServerDeniesOutsideAllowlist(t *testing.T) {
 	_, socket := newTestServer(t, uint32(os.Getuid()), "/srv/wc/projects")
 
-	resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s1", ProjectRoot: "/etc"})
+	resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s1", ProjectRoot: "/etc", Target: "t"})
 	if resp.OK {
 		t.Fatal("mount of a root outside the allowlist must be refused")
+	}
+	if resp.Code != protocol.CodeDenied {
+		t.Errorf("code = %q, want %q", resp.Code, protocol.CodeDenied)
+	}
+}
+
+func TestServerDeniesUnmappedTarget(t *testing.T) {
+	_, socket := newTestServer(t, uint32(os.Getuid()), "/srv/wc/projects")
+
+	resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s1", ProjectRoot: "/srv/wc/projects/proj", Target: "unknown"})
+	if resp.OK {
+		t.Fatal("mount with an unmapped target must be refused")
 	}
 	if resp.Code != protocol.CodeDenied {
 		t.Errorf("code = %q, want %q", resp.Code, protocol.CodeDenied)
@@ -203,6 +261,9 @@ func TestServerBadRequests(t *testing.T) {
 	}
 	if resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, ProjectRoot: "/srv/wc/projects/proj"}); resp.Code != protocol.CodeBadRequest {
 		t.Errorf("missing session_id code = %q, want %q", resp.Code, protocol.CodeBadRequest)
+	}
+	if resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s1", ProjectRoot: "/srv/wc/projects/proj"}); resp.Code != protocol.CodeBadRequest {
+		t.Errorf("missing target code = %q, want %q", resp.Code, protocol.CodeBadRequest)
 	}
 }
 

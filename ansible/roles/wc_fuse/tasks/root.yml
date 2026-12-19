@@ -60,7 +60,17 @@
     mode: "0644"
   loop:
     - fs.yaml
+    - targets.yaml
     - project-roots.yaml
+
+- name: copy the policy presets
+  ansible.builtin.copy:
+    src: "wc-config/presets/"
+    dest: "{{ wc_fuse_config_dir }}/presets/"
+    owner: root
+    group: root
+    mode: "0644"
+    directory_mode: "0755"
 
 # Migration: earlier revisions cloned the policy into this directory.
 - name: drop the submodule metadata from the policy copy

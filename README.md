@@ -14,14 +14,15 @@ This repo does not provide a client.
 
 The daemon should run on the host containing the files you want to mount over.
 
-The daemon trusts no input beyond `{session_id, project_root}`.
+The daemon trusts no input beyond `{session_id, project_root, target}`.
 Clients must supply their own IDs.
+`target` is an untrusted selector which the daemon map to a host-configured permission preset.
 
 ### Filesystem
 
 This FUSE's goal is to create a permissions restricted mountpoint at `/dev/wc/workspace/<hash>`.
-The hash is calculated based on the source directory.
-Implementation detail: multiple consumers asking for the same source directory will result in those consumers sharing the same mountpoint.
+The hash is calculated from the source directory and the resolved preset.
+Implementation detail: multiple consumers asking for the same source directory and preset will share the same mountpoint.
 
 The client is responsible for finding a way to get that directory into the filepath.
 You cannot configure where the destination of the mountpoint is.
@@ -29,7 +30,10 @@ For example, you can bind-mount `/dev/wc/workspace/<hash>` into a Docker contain
 
 ## Permissions & Configuration
 
-Rules use **first-match** precedence (top-to-bottom).
+A session's `target` is resolved through `targets.yaml` to one preset name.
+Unknown or unmapped targets are denied.
+
+Within a preset, rules use **first-match** precedence (top-to-bottom).
 
 A rule's `path` matches by string, after trimming surrounding whitespace and `/` on both sides: the query equals the rule path, or continues past it with `/`.
 
@@ -37,14 +41,26 @@ Every permission bit defaults to `0` (no access).
 
 If a file does not meet any permissions rule, it will have permissions `000`.
 
-An empty (`""`) `path` value will match everything; a missing `path` key is a load error (as are blank and `.` values).
+An empty (`""`) `path` value will match everything; a missing `path` key is a schema error (as are blank and `.` values).
 
 Directory permissions are ignored when looking at child files. This means that locking down a directory does not lock down child files (unless the directory rule matches first!).
 
-Example configuration:
+Example `/etc/wc/config.d/fs.yaml`:
 
 ```yaml
 target_home: /home/wc/workspace
+```
+
+Example `/etc/wc/config.d/targets.yaml`:
+
+```yaml
+targets:
+  scribe: base
+```
+
+Example `/etc/wc/config.d/presets/base.yaml`:
+
+```yaml
 permissions:
   - path: src # first match wins: readable + writable
     read: true
@@ -60,15 +76,17 @@ project_roots:
   - /srv/wc/projects
 ```
 
+The daemon reloads configuration when `fs.yaml`, `targets.yaml`, `project-roots.yaml`, or a preset file changes. A preset removed by a reload denies access for existing mounts using it.
+
 ## Control protocol
 
 JSON over `/dev/wc/control/wc-fuse.sock`:
 
-| op        | request                                                                                                                                                                     | response                                          |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `mount`   | `{"op":"mount","session_id":"s","project_root":"/p"}` — `session_id` is required and must be non-empty                                                                      | `{"ok":true,"mount_point":"...","open_mounts":n}` |
-| `unmount` | `{"op":"unmount","session_id":"s","project_root":"/p"}` releases session `s`'s hold; `{"op":"unmount","project_root":"/p"}` (no `session_id`) force-tears-down every holder | `{"ok":true,"open_mounts":n}`                     |
-| `status`  | `{"op":"status"}`                                                                                                                                                           | `{"ok":true,"open_mounts":n}`                     |
+| op        | request                                                                                                                                                                                                                           | response                                          |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `mount`   | `{"op":"mount","session_id":"s","project_root":"/p","target":"scribe"}` — `session_id` and `target` are required and must be non-empty; `target` is resolved by the host to a preset                                              | `{"ok":true,"mount_point":"...","open_mounts":n}` |
+| `unmount` | `{"op":"unmount","session_id":"s","project_root":"/p"}` releases session `s`'s hold on every preset mount for the root; `{"op":"unmount","project_root":"/p"}` (no `session_id`) force-tears-down every preset mount for the root | `{"ok":true,"open_mounts":n}`                     |
+| `status`  | `{"op":"status"}`                                                                                                                                                                                                                 | `{"ok":true,"open_mounts":n}`                     |
 
 @TODO add leases
 
