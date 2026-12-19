@@ -13,6 +13,12 @@ import (
 	"github.com/WywySenarios/wc-fuse/protocol"
 )
 
+const (
+	exTarget        = "ex-target"
+	exOtherTarget   = "ex-other-target"
+	exUnknownTarget = "ex-unknown-target"
+)
+
 func writeFile(t *testing.T, path, body string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
@@ -24,13 +30,13 @@ func policyRegistry(t *testing.T, roots ...string) *policy.Registry {
 	t.Helper()
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "fs.yaml"), "target_home: /home/wc/workspace\n")
-	writeFile(t, filepath.Join(dir, "targets.yaml"), "targets:\n  t: base\n  ro: ro\n")
+	writeFile(t, filepath.Join(dir, "targets.yaml"), "targets:\n  ex-target: ex-base\n  ex-other-target: ex-ro\n")
 	if err := os.MkdirAll(filepath.Join(dir, "presets"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(dir, "presets", "base.yaml"),
+	writeFile(t, filepath.Join(dir, "presets", "ex-base.yaml"),
 		"permissions:\n  - path: \"\"\n    read: true\n    write: true\n    execute: true\n")
-	writeFile(t, filepath.Join(dir, "presets", "ro.yaml"),
+	writeFile(t, filepath.Join(dir, "presets", "ex-ro.yaml"),
 		"permissions:\n  - path: \"\"\n    read: true\n    execute: true\n")
 	var b strings.Builder
 	b.WriteString("project_roots:\n")
@@ -85,7 +91,7 @@ func TestServerMountUnmountStatus(t *testing.T) {
 	_, socket := newTestServer(t, uint32(os.Getuid()), "/srv/wc/projects")
 	root := "/srv/wc/projects/proj"
 
-	resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s1", ProjectRoot: root, Target: "t"})
+	resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s1", ProjectRoot: root, Target: exTarget})
 	if !resp.OK {
 		t.Fatalf("mount failed: %s %s", resp.Code, resp.Error)
 	}
@@ -112,7 +118,7 @@ func TestServerSessionRefcount(t *testing.T) {
 	t.Run("shared holders", func(t *testing.T) {
 		fake, socket := newTestServer(t, uint32(os.Getuid()), "/srv/wc/projects")
 
-		resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s1", ProjectRoot: root, Target: "t"})
+		resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s1", ProjectRoot: root, Target: exTarget})
 		if !resp.OK {
 			t.Fatalf("mount s1 failed: %s %s", resp.Code, resp.Error)
 		}
@@ -123,7 +129,7 @@ func TestServerSessionRefcount(t *testing.T) {
 			t.Errorf("backing mounts after s1 mount = %d, want 1", got)
 		}
 
-		resp = roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s2", ProjectRoot: root, Target: "t"})
+		resp = roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s2", ProjectRoot: root, Target: exTarget})
 		if !resp.OK {
 			t.Fatalf("mount s2 failed: %s %s", resp.Code, resp.Error)
 		}
@@ -165,7 +171,7 @@ func TestServerSessionRefcount(t *testing.T) {
 		fake, socket := newTestServer(t, uint32(os.Getuid()), "/srv/wc/projects")
 
 		for _, session := range []string{"s1", "s2"} {
-			resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: session, ProjectRoot: root, Target: "t"})
+			resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: session, ProjectRoot: root, Target: exTarget})
 			if !resp.OK {
 				t.Fatalf("mount %s failed: %s %s", session, resp.Code, resp.Error)
 			}
@@ -191,11 +197,11 @@ func TestServerSeparatesPresetsForOneRoot(t *testing.T) {
 	const root = "/srv/wc/projects/proj"
 	fake, socket := newTestServer(t, uint32(os.Getuid()), "/srv/wc/projects")
 
-	first := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s1", ProjectRoot: root, Target: "t"})
+	first := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s1", ProjectRoot: root, Target: exTarget})
 	if !first.OK {
 		t.Fatalf("mount target t failed: %s %s", first.Code, first.Error)
 	}
-	second := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s2", ProjectRoot: root, Target: "ro"})
+	second := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s2", ProjectRoot: root, Target: exOtherTarget})
 	if !second.OK {
 		t.Fatalf("mount target ro failed: %s %s", second.Code, second.Error)
 	}
@@ -229,7 +235,7 @@ func TestServerSeparatesPresetsForOneRoot(t *testing.T) {
 func TestServerDeniesOutsideAllowlist(t *testing.T) {
 	_, socket := newTestServer(t, uint32(os.Getuid()), "/srv/wc/projects")
 
-	resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s1", ProjectRoot: "/etc", Target: "t"})
+	resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s1", ProjectRoot: "/etc", Target: exTarget})
 	if resp.OK {
 		t.Fatal("mount of a root outside the allowlist must be refused")
 	}
@@ -241,7 +247,7 @@ func TestServerDeniesOutsideAllowlist(t *testing.T) {
 func TestServerDeniesUnmappedTarget(t *testing.T) {
 	_, socket := newTestServer(t, uint32(os.Getuid()), "/srv/wc/projects")
 
-	resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s1", ProjectRoot: "/srv/wc/projects/proj", Target: "unknown"})
+	resp := roundTrip(t, socket, protocol.Request{Op: protocol.OpMount, SessionID: "s1", ProjectRoot: "/srv/wc/projects/proj", Target: exUnknownTarget})
 	if resp.OK {
 		t.Fatal("mount with an unmapped target must be refused")
 	}

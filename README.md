@@ -37,6 +37,8 @@ Within a preset, rules use **first-match** precedence (top-to-bottom).
 
 A rule's `path` matches by string, after trimming surrounding whitespace and `/` on both sides: the query equals the rule path, or continues past it with `/`.
 
+A `path` containing glob metacharacters (`*`, `?`, `[`) is matched with Go's `path.Match` against the relative path, its ancestor prefixes, and each path segment. Invalid patterns do not match.
+
 Every permission bit defaults to `0` (no access).
 
 If a file does not meet any permissions rule, it will have permissions `000`.

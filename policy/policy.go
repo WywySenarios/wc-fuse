@@ -138,12 +138,38 @@ func Load(dir string) (*Config, error) {
 func (p *Policy) Allowed(rel string, m Mode) bool {
 	rel = normalizeWorkspaceRelativePath(rel)
 	for _, e := range p.entries {
-		ep := normalizeWorkspaceRelativePath(e.Path)
-		if ep == "" || rel == ep || strings.HasPrefix(rel, ep+"/") {
+		if matchEntryPath(e.Path, rel) {
 			return e.allows(m) // first match wins
 		}
 	}
 	return Entry{}.allows(m)
+}
+
+// matchEntryPath matches literal rule paths by prefix and glob rule paths against the relative path, its ancestor prefixes, and each segment.
+func matchEntryPath(rawPath, rel string) bool {
+	ep := normalizeWorkspaceRelativePath(rawPath)
+	if ep == "" || rel == ep || strings.HasPrefix(rel, ep+"/") {
+		return true
+	}
+	if !strings.ContainsAny(ep, "*?[\\") {
+		return false
+	}
+	for candidate := rel; ; {
+		if ok, _ := path.Match(ep, candidate); ok {
+			return true
+		}
+		i := strings.LastIndexByte(candidate, '/')
+		if i < 0 {
+			break
+		}
+		candidate = candidate[:i]
+	}
+	for _, segment := range strings.Split(rel, "/") {
+		if ok, _ := path.Match(ep, segment); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // AllowsProjectRoot reports whether root is at or beneath one of the configured project roots.
